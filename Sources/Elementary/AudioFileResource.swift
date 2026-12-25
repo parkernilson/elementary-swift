@@ -52,32 +52,31 @@ internal func decodeAudioBufferResource(fileURL: URL) throws -> DecodedAudioBuff
         throw AudioResourceError.unsupportedFormat
     }
 
-    guard let buffer = AVAudioPCMBuffer(
-        pcmFormat: file.processingFormat,
-        frameCapacity: AVAudioFrameCount(file.length)
-    ) else {
+    let frameCount = AVAudioFrameCount(file.length)
+    guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: frameCount),
+          let chunk = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: min(frameCount, 65_536)),
+          let channelData = buffer.floatChannelData,
+          let chunkData = chunk.floatChannelData
+    else {
         throw AudioResourceError.unsupportedFormat
     }
 
-    do {
-        // `AVAudioFile.read(into:)` is not contractually guaranteed to fill the buffer to
-        // `frameCapacity` in a single call (this matters for compressed formats, where a
-        // single internal packet may decode to fewer frames than requested). Keep reading
-        // until the buffer is full or a read returns no additional frames (EOF reached
-        // early), in which case we just use however many frames were actually read.
-        while buffer.frameLength < buffer.frameCapacity {
-            let frameLengthBeforeRead = buffer.frameLength
-            try file.read(into: buffer)
-            if buffer.frameLength == frameLengthBeforeRead {
-                break
-            }
+    // `AVAudioFile.read(into:)` can return fewer frames than requested, and always writes from the start of the buffer
+    // it's given. So the file is read in chunks, which are appended here.
+    while file.framePosition < file.length {
+        do {
+            try file.read(into: chunk)
+        } catch {
+            throw AudioResourceError.unreadableFile(underlying: error)
         }
-    } catch {
-        throw AudioResourceError.unreadableFile(underlying: error)
-    }
-
-    guard let channelData = buffer.floatChannelData else {
-        throw AudioResourceError.unsupportedFormat
+        let newFrameCount = min(chunk.frameLength, buffer.frameCapacity - buffer.frameLength)
+        // The length of a compressed file can be an estimate, so it can end early.
+        guard newFrameCount > 0 else { break }
+        for channel in 0..<Int(buffer.format.channelCount) {
+            channelData[channel].advanced(by: Int(buffer.frameLength))
+                .update(from: chunkData[channel], count: Int(newFrameCount))
+        }
+        buffer.frameLength += newFrameCount
     }
 
     let numChannels = Int(buffer.format.channelCount)

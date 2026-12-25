@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import Elementary
 
@@ -34,5 +35,54 @@ final class AudioFileResourceDecodeTests: XCTestCase {
         // frame 2: left = 2000/32768, right = -2000/32768.
         XCTAssertEqual(left[2], 2000.0 / 32768.0, accuracy: 0.001)
         XCTAssertEqual(right[2], -2000.0 / 32768.0, accuracy: 0.001)
+    }
+
+    /// A single `AVAudioFile.read(into:)` can return only part of a file, depending on its length and channels.
+    func testDecodeAudioBufferResourceReadsWholeFiles() throws {
+        for fileExtension in ["wav", "caf"] {
+            for channelCount in 1...2 {
+                for frameCount in [1_000, 22_050, 44_100, 441_000] {
+                    let description = "\(channelCount)-channel \(fileExtension) with \(frameCount) frames"
+                    let channels = (0..<channelCount).map { channel in
+                        (0..<frameCount).map { Float(($0 + channel * 100) % 1_009) / 1_009 }
+                    }
+                    let url = try writeFile(channels, extension: fileExtension)
+                    defer { try? FileManager.default.removeItem(at: url) }
+
+                    let decoded: DecodedAudioBuffer
+                    do {
+                        decoded = try decodeAudioBufferResource(fileURL: url)
+                    } catch {
+                        XCTFail("\(description): \(error)")
+                        continue
+                    }
+
+                    XCTAssertEqual(decoded.numChannels, channelCount, description)
+                    XCTAssertEqual(decoded.numSamples, frameCount, description)
+                    for channel in 0..<channelCount {
+                        XCTAssertTrue(decoded.samples(forChannel: channel) == channels[channel], "\(description), channel \(channel)")
+                    }
+                }
+            }
+        }
+    }
+
+    /// Writes 32-bit float samples, so they come back exactly.
+    private func writeFile(_ channels: [[Float]], extension fileExtension: String) throws -> URL {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
+            .appendingPathExtension(fileExtension)
+        let format = try XCTUnwrap(AVAudioFormat(
+            standardFormatWithSampleRate: 44_100, channels: AVAudioChannelCount(channels.count)
+        ))
+        let frameCount = AVAudioFrameCount(channels[0].count)
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCount))
+        buffer.frameLength = frameCount
+        for (channel, samples) in channels.enumerated() {
+            buffer.floatChannelData![channel].update(from: samples, count: samples.count)
+        }
+        // The file is only complete once it's released.
+        try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer)
+        return url
     }
 }
