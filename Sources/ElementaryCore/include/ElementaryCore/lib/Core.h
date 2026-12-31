@@ -290,6 +290,19 @@ NodeReprSPtr tapOut(TapProps props, ElemNodeArg x) {
     return elem::lib::tapOut(std::move(coreProps), std::move(x.value));
 }
 
+struct PortProps {
+    std::string name;
+};
+
+inline PortProps portProps(std::string name) {
+    return PortProps{std::move(name)};
+}
+
+NodeReprSPtr port(PortProps props, ElemNodeArg x) {
+    elem::lib::PortProps coreProps{std::move(props.name)};
+    return elem::lib::port(std::move(coreProps), std::move(x.value));
+}
+
 struct DelayProps {
     OptString key;
     double size;
