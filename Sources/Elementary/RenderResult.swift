@@ -15,6 +15,10 @@ public struct RenderResult {
         case invalidInstructionFormat = 8
         case runtimeExpired = 9
 
+        /// Two ports in the graph have the same name but different inputs. Nothing was
+        /// changed, so the previous graph keeps playing.
+        case duplicatePort = 10
+
         /// A code reported by the underlying runtime that this enum doesn't (yet) recognize.
         case unrecognized = -1
 
