@@ -39,6 +39,10 @@ std::vector<elem::NodeId> Runtime::gc() {
     return std::vector<elem::NodeId>(removed.begin(), removed.end());
 }
 
+bool Runtime::addSharedResource(std::string const& name, SharedAudioBuffer const& buffer) {
+    return mRuntime->addSharedResource(name, std::make_unique<SharedAudioBuffer>(buffer));
+}
+
 // TODO: Add comment about why we can't pass std::shared_ptr<elem::AudioBufferResource> from Swift
 bool Runtime::addSharedResource(std::string const& name, elem::AudioBufferResource resource) {
     auto ptr = std::make_unique<elem::AudioBufferResource>(std::move(resource));
