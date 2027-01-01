@@ -26,6 +26,7 @@
 #include "ElementaryCore/Renderer.h"
 #include "ElementaryCore/Runtime.h"
 #include "ElementaryCore/SharedAudioBuffer.h"
+#include "ElementaryCore/SharedStreamedFile.h"
 #include "ElementaryCore/Value.h"
 #include "ElementaryCore/lib/Core.h"
 #include "ElementaryCore/lib/Math.h"

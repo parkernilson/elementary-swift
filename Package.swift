@@ -32,6 +32,7 @@ let package = Package(
             sources: [
                 "Runtime.cpp",
                 "Renderer.cpp",
+                "SharedStreamedFile.cpp",
             ],
             publicHeadersPath: "include",
             cxxSettings: [
