@@ -43,10 +43,6 @@ bool Runtime::addSharedResource(std::string const& name, SharedAudioBuffer const
     return mRuntime->addSharedResource(name, std::make_unique<SharedAudioBuffer>(buffer));
 }
 
-bool Runtime::addSharedResource(std::string const& name, SharedStreamedFile const& file) {
-    return mRuntime->addSharedResource(name, std::make_unique<SharedStreamedFile>(file));
-}
-
 // TODO: Add comment about why we can't pass std::shared_ptr<elem::AudioBufferResource> from Swift
 bool Runtime::addSharedResource(std::string const& name, elem::AudioBufferResource resource) {
     auto ptr = std::make_unique<elem::AudioBufferResource>(std::move(resource));

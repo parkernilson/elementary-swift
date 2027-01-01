@@ -33,24 +33,10 @@ let kick = try await AudioResource(contentsOf: url)
 try runtime.addAudioResource(name: "kick", kick)
 ```
 
-Cancelling the task stops the loading.
-
-Files that take up to 10 MB decoded (about 28 seconds of stereo at 44.1 kHz) are
-kept in memory. Longer files play from disk, so they can have any length. Only
-`El.sample` and `El.mcSample` can do that. To play a long file in another node, such
-as `El.table`, keep it in memory:
-
-```swift
-let wavetable = try await AudioResource(contentsOf: url, storage: .memory)
-```
-
-If the disk can't keep up, the missing samples are silent, and
-`runtime.processQueuedEvents` gives a `streamLate` event, or `streamError` if the
-file can't be read.
-
-Outside async code, the same initializer blocks the current thread until the file is
-loaded. `runtime.addAudioResource(name:fileURL:)` loads a file into memory and
-registers it in one blocking call.
+Cancelling the task stops the loading. The whole decoded file is kept in memory,
+which takes about 21 MB per minute of stereo at 44.1 kHz. Outside async
+code, the same initializer blocks the current thread until the file is loaded.
+`runtime.addAudioResource(name:fileURL:)` does both steps at once, and also blocks.
 
 ## Examples
 

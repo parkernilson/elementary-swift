@@ -5,7 +5,6 @@
 #include "../../../../Vendor/elementary/runtime/elem/AudioBufferResource.h"
 #include "GraphNode.h"
 #include "SharedAudioBuffer.h"
-#include "SharedStreamedFile.h"
 
 #include <cstddef>
 #include <memory>
@@ -49,9 +48,6 @@ public:
     // Registers a buffer without copying its samples. Returns false if `name` is
     // already taken.
     bool addSharedResource(std::string const& name, SharedAudioBuffer const& buffer);
-
-    // Registers a file that is played from disk. Returns false if `name` is already taken.
-    bool addSharedResource(std::string const& name, SharedStreamedFile const& file);
 
     // Takes ownership of an already-constructed AudioBufferResource. Calling this from
     // Swift copies all the samples, so the time it takes grows with their number: use

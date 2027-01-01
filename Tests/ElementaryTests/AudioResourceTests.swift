@@ -137,7 +137,7 @@ final class AudioResourceTests: XCTestCase {
         let task = Task {
             var chunkCount = 0
             do {
-                _ = try AudioResource(contentsOf: url, storage: .memory, beforeEachChunk: {
+                _ = try AudioResource(contentsOf: url, beforeEachChunk: {
                     chunkCount += 1
                     if chunkCount == 3 { withUnsafeCurrentTask { $0?.cancel() } }
                     try Task.checkCancellation()
