@@ -39,7 +39,12 @@ public struct AudioResource: Sendable {
         /// for any length. Each node that plays it holds about 3 seconds of it at 44.1 kHz.
         ///
         /// Only `El.sample` and `El.mcSample` can play from disk. Rendering a graph fails if another
-        /// node, such as `El.table`, uses the file.
+        /// node uses the file:
+        ///
+        /// - `El.table` and `El.mcTable` can jump anywhere in the file on every sample, so there's
+        ///   nothing to read ahead.
+        /// - The `sampleseq` nodes don't support it yet. Whether they should is undecided:
+        ///   https://github.com/parkernilson/elementary/issues/24
         ///
         /// If samples aren't read in time, they're silent, and `Runtime.processQueuedEvents` gives a
         /// `streamLate` event. If they can't be read at all, it gives a `streamError` event. Both
@@ -197,9 +202,8 @@ extension Runtime {
     ///
     /// This doesn't copy the samples, so it takes the same time for any length.
     ///
-    /// The same resource can be registered under several names, and with several runtimes. If it
-    /// plays from disk, those runtimes must all render their graphs on the same thread. To use
-    /// other threads, load it once for each.
+    /// The same resource can be registered under several names, and with several runtimes, even if
+    /// they run on different threads.
     ///
     /// Don't use the name of a resource for a feedback tap: the tap would write to its samples.
     ///

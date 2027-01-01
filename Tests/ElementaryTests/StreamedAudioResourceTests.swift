@@ -209,6 +209,28 @@ final class StreamedAudioResourceTests: XCTestCase {
         XCTAssertGreaterThan(try XCTUnwrap(outputs[0][0].suffix(blockSize).max()), 0.1)
     }
 
+    /// Mostly useful with ThreadSanitizer.
+    func testRuntimesOnDifferentThreadsShareAStreamedFile() throws {
+        let resource = try AudioResource(contentsOf: makeFile([ramp(frameCount: 400_000)]), storage: .disk)
+
+        DispatchQueue.concurrentPerform(iterations: 4) { _ in
+            let runtime = Runtime(sampleRate: 44_100, blockSize: 512)
+            do {
+                try runtime.addAudioResource(name: "file", resource)
+            } catch {
+                return XCTFail("\(error)")
+            }
+            let renderer = Renderer(runtime)
+            for index in 0..<200 {
+                let node = El.sample(
+                    SampleProps(path: "file", key: "sample", startOffset: Double(100_000 + index % 4 * 50_000)),
+                    trigger: El.constant(1, key: nil), rate: El.constant(1, key: nil)
+                )
+                XCTAssertTrue(renderer.renderGraph(graphs: [node]).isOk)
+            }
+        }
+    }
+
     // MARK: Problems
 
     func testReportsLateSamples() throws {
