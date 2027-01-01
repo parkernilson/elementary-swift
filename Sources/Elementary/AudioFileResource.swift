@@ -8,101 +8,148 @@ public enum AudioResourceError: Error {
     case duplicateName(String)
 }
 
-/// A decoded audio buffer, ready to be registered as a shared resource.
+/// The samples of an audio file, ready to be registered with a `Runtime`.
 ///
-/// This wraps `elem.AudioBufferResource` rather than exposing it directly: that C++ type has
-/// non-trivial copy/move/destroy semantics (it holds a `std::vector<std::vector<float>>`), and
-/// Swift's C++ interop won't let a declaration return such a type across a module boundary —
-/// not even an `internal` declaration accessed via `@testable import` (attempting it anyway
-/// surfaces a confusing `'... is inaccessible due to internal protection level'`, or, if the
-/// declaration is made `public` to work around that, a deeper `'... is inaccessible due to
-/// '@_spi' protection level'` — the compiler blocks this at two independent layers). A plain
-/// Swift `class` sidesteps this entirely: callers only ever hold a pointer to the heap object,
-/// so the class's own ABI is trivial regardless of what non-trivial C++ value it stores
-/// internally. Its methods below have plain-Swift-typed signatures, so they're freely callable
-/// cross-module — including from tests.
-internal final class DecodedAudioBuffer {
-    fileprivate var resource: elem.AudioBufferResource
+/// Load it on any thread, then register it on the thread that renders the graph:
+///
+/// ```swift
+/// let kick = try await AudioResource(contentsOf: url)
+/// try runtime.addAudioResource(name: "kick", kick)
+/// ```
+///
+/// The samples never change after loading. Copies of a resource, and every runtime it's
+/// registered with, share the same samples, which are freed once nothing uses them.
+///
+/// Any format AVFoundation can decode is supported. The samples keep the file's sample rate:
+/// they aren't resampled to the runtime's.
+public struct AudioResource: Sendable {
+    /// Keeps the C++ buffer out of this struct's layout, because `ElementaryCore` is an internal
+    /// import. It's `@unchecked` because C++ types aren't `Sendable`. That's safe here: the buffer
+    /// is a constant, and nothing writes to its samples after `init`.
+    private final class Storage: @unchecked Sendable {
+        let buffer: elemswift.SharedAudioBuffer
 
-    fileprivate init(resource: elem.AudioBufferResource) {
-        self.resource = resource
+        init(buffer: elemswift.SharedAudioBuffer) {
+            self.buffer = buffer
+        }
     }
 
-    var numChannels: Int { resource.numChannels() }
-    var numSamples: Int { resource.numSamples() }
+    private let storage: Storage
 
-    func samples(forChannel channel: Int) -> [Float] {
-        let view = elemswift.getAudioBufferResourceChannelData(&resource, channel)
-        guard let data = view.data() else { return [] }
-        return Array(UnsafeBufferPointer(start: data, count: view.size()))
-    }
-}
+    internal var buffer: elemswift.SharedAudioBuffer { storage.buffer }
 
-/// Decodes an audio file from disk into a `DecodedAudioBuffer`, without registering it with any
-/// runtime. Used internally by `Runtime.addAudioResource(name:fileURL:)`.
-internal func decodeAudioBufferResource(fileURL: URL) throws -> DecodedAudioBuffer {
-    let file: AVAudioFile
-    do {
-        file = try AVAudioFile(forReading: fileURL)
-    } catch {
-        throw AudioResourceError.unreadableFile(underlying: error)
+    /// Loads an audio file without blocking the calling actor, such as the main actor.
+    ///
+    /// Throws an `AudioResourceError` if the file can't be loaded, or a `CancellationError` if the
+    /// task is cancelled, which is checked before each chunk of the file.
+    public init(contentsOf fileURL: URL) async throws {
+        // This runs off the caller's actor because it's async and not isolated to one.
+        try self.init(contentsOf: fileURL, beforeEachChunk: Task.checkCancellation)
     }
 
-    guard file.length > 0 else {
-        throw AudioResourceError.unsupportedFormat
+    /// Loads an audio file on the current thread, blocking it until the file is loaded.
+    ///
+    /// Throws an `AudioResourceError` if the file can't be loaded. If this runs in a task, it
+    /// also throws a `CancellationError` if the task is cancelled, which is checked before each
+    /// chunk of the file.
+    public init(contentsOf fileURL: URL) throws {
+        try self.init(contentsOf: fileURL, beforeEachChunk: Task.checkCancellation)
     }
 
-    let frameCount = AVAudioFrameCount(file.length)
-    guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: frameCount),
-          let chunk = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: min(frameCount, 65_536)),
-          let channelData = buffer.floatChannelData,
-          let chunkData = chunk.floatChannelData
-    else {
-        throw AudioResourceError.unsupportedFormat
-    }
-
-    // `AVAudioFile.read(into:)` can return fewer frames than requested, and always writes from the start of the buffer
-    // it's given. So the file is read in chunks, which are appended here.
-    while file.framePosition < file.length {
+    /// Loads an audio file, and stops if `beforeEachChunk` throws.
+    internal init(contentsOf fileURL: URL, beforeEachChunk: () throws -> Void) throws {
+        let file: AVAudioFile
         do {
-            try file.read(into: chunk)
+            file = try AVAudioFile(forReading: fileURL)
         } catch {
             throw AudioResourceError.unreadableFile(underlying: error)
         }
-        let newFrameCount = min(chunk.frameLength, buffer.frameCapacity - buffer.frameLength)
-        // The length of a compressed file can be an estimate, so it can end early.
-        guard newFrameCount > 0 else { break }
-        for channel in 0..<Int(buffer.format.channelCount) {
-            channelData[channel].advanced(by: Int(buffer.frameLength))
-                .update(from: chunkData[channel], count: Int(newFrameCount))
+
+        guard file.length > 0 else {
+            throw AudioResourceError.unsupportedFormat
         }
-        buffer.frameLength += newFrameCount
+
+        let channelCount = Int(file.processingFormat.channelCount)
+        let capacity = Int(file.length)
+        var buffer = elemswift.SharedAudioBuffer(channelCount, capacity)
+        guard buffer.isValid(),
+              let chunk = AVAudioPCMBuffer(
+                  pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(min(capacity, 65_536))
+              ),
+              let chunkData = chunk.floatChannelData
+        else {
+            throw AudioResourceError.unsupportedFormat
+        }
+
+        // `AVAudioFile.read(into:)` can return fewer frames than requested, and always writes from the start of the
+        // buffer it's given. So the file is read in chunks, which are appended here.
+        var frameCount = 0
+        while file.framePosition < file.length {
+            try beforeEachChunk()
+            do {
+                try file.read(into: chunk)
+            } catch {
+                throw AudioResourceError.unreadableFile(underlying: error)
+            }
+            let newFrameCount = min(Int(chunk.frameLength), capacity - frameCount)
+            // The length of a compressed file can be an estimate, so it can end early.
+            guard newFrameCount > 0 else { break }
+            for channel in 0..<channelCount {
+                buffer.__channelDataUnsafe(channel).advanced(by: frameCount)
+                    .update(from: chunkData[channel], count: newFrameCount)
+            }
+            frameCount += newFrameCount
+        }
+        buffer.truncate(frameCount)
+
+        storage = Storage(buffer: buffer)
     }
 
-    let numChannels = Int(buffer.format.channelCount)
-    let resource = elemswift.makeAudioBufferResource(channelData, numChannels, Int(buffer.frameLength))
-    return DecodedAudioBuffer(resource: resource)
+    // These have plain Swift types, so tests can use them: Swift can't return a C++ type like
+    // `SharedAudioBuffer` across a module boundary, even with `@testable import`.
+
+    internal var channelCount: Int { buffer.channelCount() }
+    internal var frameCount: Int { buffer.sampleCount() }
+
+    internal func samples(forChannel channel: Int) -> [Float] {
+        withExtendedLifetime(storage) {
+            Array(UnsafeBufferPointer(start: buffer.__channelDataUnsafe(channel), count: frameCount))
+        }
+    }
 }
 
 extension Runtime {
+    /// Registers a loaded audio file as a shared resource under `name`, ready to be referenced by
+    /// a Sample node's `path` property.
+    ///
+    /// This doesn't copy the samples, so it takes the same time for any length. The same resource
+    /// can be registered under several names, and with several runtimes, even if they run on
+    /// different threads. Don't use the name of a resource for a feedback tap: the tap would write
+    /// to its samples.
+    ///
+    /// Throws `AudioResourceError.duplicateName` if `name` is already registered.
+    ///
+    /// Must be called from the same non-realtime thread that drives graph mutation/rendering,
+    /// since the underlying shared resource map is not synchronized.
+    public func addAudioResource(name: String, _ resource: AudioResource) throws {
+        guard coreRuntime.addSharedResource(std.string(name), resource.buffer) else {
+            throw AudioResourceError.duplicateName(name)
+        }
+    }
+
     /// Loads an audio file from disk and registers it as a shared resource under `name`,
     /// ready to be referenced by a Sample node's `path` property.
     ///
-    /// Supports any format AVFoundation can decode (`.wav` today; `.aiff`, `.caf`, `.m4a`,
-    /// `.mp3`, etc. work the same way with no additional code). The resulting buffer is at
-    /// the file's native sample rate — there is no automatic resampling to the runtime's
-    /// sample rate.
+    /// This blocks until the whole file is loaded. To load it in the background, create an
+    /// `AudioResource` and pass it to `addAudioResource(name:_:)`, which also describes the rules
+    /// that apply here.
     ///
     /// Must be called from the same non-realtime thread that drives graph mutation/rendering,
     /// since the underlying shared resource map is not synchronized.
     @discardableResult
     public func addAudioResource(name: String, fileURL: URL) throws -> Bool {
-        let decoded = try decodeAudioBufferResource(fileURL: fileURL)
-
-        guard addSharedResource(name: name, resource: decoded.resource) else {
-            throw AudioResourceError.duplicateName(name)
-        }
-
+        // This has never stopped when its task is cancelled, so it doesn't check.
+        try addAudioResource(name: name, AudioResource(contentsOf: fileURL, beforeEachChunk: {}))
         return true
     }
 }

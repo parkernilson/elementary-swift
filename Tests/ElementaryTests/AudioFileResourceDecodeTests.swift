@@ -12,11 +12,11 @@ final class AudioFileResourceDecodeTests: XCTestCase {
     /// The stereo fixture is generated with the left channel ramping `0, 1000, 2000, 3000, ...`
     /// (mod 4) and the right channel as its exact negation, so this test can prove per-channel
     /// data survives the Swift/C++ boundary intact — not just that decoding didn't throw.
-    func testDecodeAudioBufferResourcePreservesPerChannelSampleData() throws {
-        let decoded = try decodeAudioBufferResource(fileURL: stereoFixtureURL)
+    func testAudioResourcePreservesPerChannelSampleData() throws {
+        let decoded = try AudioResource(contentsOf: stereoFixtureURL)
 
-        XCTAssertEqual(decoded.numChannels, 2)
-        XCTAssertEqual(decoded.numSamples, 40)
+        XCTAssertEqual(decoded.channelCount, 2)
+        XCTAssertEqual(decoded.frameCount, 40)
 
         let left = decoded.samples(forChannel: 0)
         let right = decoded.samples(forChannel: 1)
@@ -38,7 +38,7 @@ final class AudioFileResourceDecodeTests: XCTestCase {
     }
 
     /// A single `AVAudioFile.read(into:)` can return only part of a file, depending on its length and channels.
-    func testDecodeAudioBufferResourceReadsWholeFiles() throws {
+    func testAudioResourceReadsWholeFiles() throws {
         for fileExtension in ["wav", "caf"] {
             for channelCount in 1...2 {
                 for frameCount in [1_000, 22_050, 44_100, 441_000] {
@@ -49,16 +49,16 @@ final class AudioFileResourceDecodeTests: XCTestCase {
                     let url = try writeFile(channels, extension: fileExtension)
                     defer { try? FileManager.default.removeItem(at: url) }
 
-                    let decoded: DecodedAudioBuffer
+                    let decoded: AudioResource
                     do {
-                        decoded = try decodeAudioBufferResource(fileURL: url)
+                        decoded = try AudioResource(contentsOf: url)
                     } catch {
                         XCTFail("\(description): \(error)")
                         continue
                     }
 
-                    XCTAssertEqual(decoded.numChannels, channelCount, description)
-                    XCTAssertEqual(decoded.numSamples, frameCount, description)
+                    XCTAssertEqual(decoded.channelCount, channelCount, description)
+                    XCTAssertEqual(decoded.frameCount, frameCount, description)
                     for channel in 0..<channelCount {
                         XCTAssertTrue(decoded.samples(forChannel: channel) == channels[channel], "\(description), channel \(channel)")
                     }
@@ -67,8 +67,11 @@ final class AudioFileResourceDecodeTests: XCTestCase {
         }
     }
 
+}
+
+extension XCTestCase {
     /// Writes 32-bit float samples, so they come back exactly.
-    private func writeFile(_ channels: [[Float]], extension fileExtension: String) throws -> URL {
+    func writeFile(_ channels: [[Float]], extension fileExtension: String) throws -> URL {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString)
             .appendingPathExtension(fileExtension)

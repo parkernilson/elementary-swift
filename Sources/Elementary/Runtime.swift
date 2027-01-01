@@ -48,7 +48,8 @@ public final class Runtime {
     // shared resource API in the Swift layer
     /// Registers an already-decoded audio buffer as a shared resource under `name`.
     ///
-    /// This is `internal` — app code should use `addAudioResource(name:fileURL:)` instead.
+    /// This is `internal`, and copies all the samples — app code should use
+    /// `addAudioResource(name:_:)` or `addAudioResource(name:fileURL:)` instead.
     /// Returns `false` if `name` is already registered (existing entries are never overwritten,
     /// since an active graph node may hold a reference to them).
     @discardableResult

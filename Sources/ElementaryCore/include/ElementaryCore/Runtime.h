@@ -4,6 +4,7 @@
 #include "../../../../Vendor/elementary/runtime/elem/Value.h"
 #include "../../../../Vendor/elementary/runtime/elem/AudioBufferResource.h"
 #include "GraphNode.h"
+#include "SharedAudioBuffer.h"
 
 #include <cstddef>
 #include <memory>
@@ -44,9 +45,13 @@ public:
     // back a std::vector instead, which Swift can iterate.
     std::vector<NodeId> gc();
 
-    // Takes ownership of an already-constructed AudioBufferResource. Intended for
-    // internal use by higher-level Swift helpers that already know how to decode
-    // samples into an AudioBufferResource. Returns false if `name` is already taken.
+    // Registers a buffer without copying its samples. Returns false if `name` is
+    // already taken.
+    bool addSharedResource(std::string const& name, SharedAudioBuffer const& buffer);
+
+    // Takes ownership of an already-constructed AudioBufferResource. Calling this from
+    // Swift copies all the samples, so the time it takes grows with their number: use
+    // SharedAudioBuffer for anything long. Returns false if `name` is already taken.
     bool addSharedResource(std::string const& name, elem::AudioBufferResource resource);
 
     // Takes ownership of an arbitrary SharedResource implementation. This overload
